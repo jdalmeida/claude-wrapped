@@ -233,17 +233,44 @@ def t3(s):
     except Exception as ex:
         print("t3: skipped:", ex, file=sys.stderr)
 
+def _convs(src, raw=None, name=""):
+    """Yield conversation dicts (with chat_messages) from a .json/.jsonl, a .zip (old single export or the
+    newer multi-zip export: conversations-000.zip, design_chats-000.zip…), or a folder of those."""
+    if raw is None and os.path.isdir(src):
+        for f in sorted(glob.glob(os.path.join(src, "**", "*"), recursive=True)):
+            if f.endswith((".zip", ".json", ".jsonl")):
+                yield from _convs(f)
+        return
+    name = name or src
+    if name.endswith(".zip"):
+        import io
+        with zipfile.ZipFile(io.BytesIO(raw) if raw is not None else src) as z:
+            for n in z.namelist():
+                if n.endswith((".json", ".jsonl", ".zip")):
+                    yield from _convs(src, z.read(n), n)
+        return
+    if not name.endswith((".json", ".jsonl")):
+        return
+    text = (raw if raw is not None else open(src, "rb").read()).decode("utf-8", "replace")
+    try:
+        docs = [json.loads(text)]
+    except ValueError:
+        docs = [json.loads(l) for l in text.splitlines() if l.strip().startswith("{")]
+    stack = docs
+    while stack:  # walk until we hit dicts that look like conversations
+        d = stack.pop()
+        if isinstance(d, list):
+            stack.extend(d)
+        elif isinstance(d, dict):
+            if isinstance(d.get("chat_messages"), list):
+                yield d
+            else:
+                stack.extend(v for v in d.values() if isinstance(v, (list, dict)))
+
 def claude_ai(s, src):
     if not src:
         return
-    data = None
-    if src.endswith(".zip"):
-        with zipfile.ZipFile(src) as z:
-            name = next((n for n in z.namelist() if n.endswith("conversations.json")), None)
-            data = json.loads(z.read(name)) if name else None
-    else:
-        f = src if src.endswith(".json") else os.path.join(src, "conversations.json")
-        data = json.load(open(f, encoding="utf-8"))
+    data = list(_convs(src))
     for conv in data or []:
         any_ = False
         for m in conv.get("chat_messages") or []:
@@ -441,7 +468,7 @@ if __name__ == "__main__":
     ap.add_argument("cmd", choices=["collect", "render"])
     ap.add_argument("--year", type=int, default=dt.date.today().year)
     ap.add_argument("--out", default="wrapped-out")
-    ap.add_argument("--claude-ai", help="claude.ai export (.zip, folder, or conversations.json)")
+    ap.add_argument("--claude-ai", help="claude.ai export: .zip, conversations.json, or a folder with the export zips")
     ap.add_argument("--hide-projects", action="store_true", help="replace project/repo names with letters")
     ap.add_argument("--no-png", action="store_true")
     a = ap.parse_args()

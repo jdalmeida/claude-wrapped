@@ -12,7 +12,7 @@ Everything runs locally. Scripts are stdlib Python + headless Chrome (for PNGs o
 
 ## 1. Ask (one AskUserQuestion, skip what the user already said)
 - Year (default: current year).
-- claude.ai export? (Settings → Privacy → Export data; the .zip path). Optional.
+- claude.ai export? (Settings → Privacy → Export data). Optional. Either the old single .zip, or the new multi-file export: the email gives a manifest .json with one link per file; the user downloads `conversations-000.zip` (+ `design_chats-000.zip`) in the browser (links need their login), puts them in one folder, and you pass that folder.
 - Hide project/repo names on the cards? (recommended if they want to share work projects)
 
 ## 2. Collect

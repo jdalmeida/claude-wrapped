@@ -23,5 +23,5 @@ python3 wrapped.py render            # wrapped-out/index.html + wrapped-out/card
 
 - Só Python (stdlib). Os PNGs usam o Chrome/Chromium headless (`--no-png` pula essa etapa).
 - **Tudo roda local.** `stats.json` tem só números. `samples.txt` tem trechos dos seus prompts para o agente Haiku: não compartilhe esse arquivo.
-- Export do claude.ai: Settings → Privacy → Export data.
+- Export do claude.ai: Settings → Privacy → Export data. Baixe `conversations-000.zip` (e `design_chats-000.zip`) numa pasta e passe `--claude-ai pasta/`.
 - Stickers: troque os SVGs em `stickers/` pelos seus.
