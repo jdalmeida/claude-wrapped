@@ -14,6 +14,18 @@ git clone https://github.com/jdalmeida/claude-wrapped ~/.claude/skills/claude-wr
 Depois é só pedir no Claude Code: `/claude-wrapped` (ou "faz meu wrapped").
 A skill coleta os dados, chama um agente Haiku para escrever as legendas engraçadas (estado civil, idade de código, frase do ano, zoeiras) e renderiza tudo.
 
+## Versão web (claude.ai)
+
+No claude.ai não existe histórico local de agentes, então a skill monta o wrapped a partir das suas conversas (`recent_chats`).
+No lugar de agentes, projetos, ferramentas, tokens e git entram: **assuntos no repeat**, **cemitério de ideias** (com card da ideia nº1) e **dias de vácuo** (maior sumiço do ano).
+Basta pedir "faz meu wrapped" no claude.ai com a skill instalada. O SKILL.md escolhe sozinho entre a edição CLI e a web.
+
+```bash
+python3 wrapped.py collect-web --year 2026 --chats chats.jsonl --tz America/Sao_Paulo
+python3 wrapped.py render   # usa viewer-web.html
+```
+`chats.jsonl`: uma conversa por linha, `{"t": "2026-03-03T17:50:00Z", "topic": "Startups & ideias"}`.
+
 ## Usar sem o Claude
 
 ```bash

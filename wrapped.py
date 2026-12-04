@@ -2,7 +2,11 @@
 """Claude Wrapped: collect local AI-agent history into stats, then render story cards.
 
   python3 wrapped.py collect [--year 2026] [--claude-ai EXPORT.zip|dir] [--hide-projects] [--out DIR]
+  python3 wrapped.py collect-web --chats chats.jsonl [--year 2026] [--tz America/Sao_Paulo] [--out DIR]
   python3 wrapped.py render  [--out DIR]          # builds DIR/index.html (viewer) + DIR/cards/*.png
+
+collect-web is the claude.ai edition: no local agent data, just one JSON line per conversation
+({"t": "<updated_at ISO>", "topic": "<label>", "title": "..."}) gathered by the agent from chat history.
 
 Stdlib only. Nothing leaves the machine; samples.txt is for the local Haiku "vibes" pass.
 """
@@ -429,6 +433,64 @@ def collect(a):
             f.write(f"[{d:%m-%d %H:%M}|{src}|{proj}] {redact(' '.join(txt.split()))[:280]}\n")
     print(f"ok → {a.out}/stats.json + samples.txt ({len(P)} prompts, {len(st['sources'])} fontes)", file=sys.stderr)
 
+
+# ---------- web edition (claude.ai chat history, gathered by the agent) ----------
+def web_relationship(st):
+    if st["gap_days"] >= 60: return "Divorciado(a) e voltando"
+    if st["streak"] >= 30 or st["active_days"] >= 200: return "Casado(a)"
+    if st["active_days"] >= 90: return "Namorando sério"
+    if st["active_days"] >= 30: return "Ficando"
+    return "Conhecendo melhor"
+
+def collect_web(a):
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo(a.tz) if a.tz else None
+    rows = []
+    for line in open(a.chats, encoding="utf-8"):
+        if not line.strip():
+            continue
+        r = json.loads(line)
+        d = ts(r["t"])
+        if d is None:
+            continue
+        d = d.astimezone(tz) if tz else d.astimezone()
+        if d.year == a.year:
+            rows.append((d, (r.get("topic") or "Outros").strip()))
+    if not rows:
+        sys.exit("collect-web: no conversations from that year in " + a.chats)
+    days = C(d.date() for d, _ in rows)
+    hours = C(d.hour for d, _ in rows)
+    sd = sorted(days)
+    st_len, st_end = streak(sd)
+    gap = max((((b - x).days, x, b) for x, b in zip(sd, sd[1:])), default=(0, None, None))
+    night = [d for d, _ in rows if d.hour < 5]
+    busiest = days.most_common(1)[0]
+    st = {
+        "mode": "web", "year": a.year, "generated_at": dt.datetime.now().isoformat(timespec="seconds"),
+        "chats": len(rows), "active_days": len(days), "streak": st_len, "streak_end": st_end.isoformat(),
+        "busiest_day": [busiest[0].isoformat(), busiest[1]], "first_date": sd[0].isoformat(),
+        "gap_days": gap[0], "gap_from": gap[1].isoformat() if gap[1] else None, "gap_to": gap[2].isoformat() if gap[2] else None,
+        "hours": [hours.get(h, 0) for h in range(24)], "peak_hour": hours.most_common(1)[0][0],
+        "weekdays": [C(d.weekday() for d, _ in rows).get(i, 0) for i in range(7)],
+        "months": [C(d.month for d, _ in rows).get(m, 0) for m in range(1, 13)],
+        "night": len(night), "latest_night": max((d.strftime("%H:%M") for d in night), default=None),
+        "topics": C(t for _, t in rows).most_common(),
+    }
+    st["relationship"] = web_relationship(st)
+    os.makedirs(a.out, exist_ok=True)
+    json.dump(st, open(os.path.join(a.out, "stats.json"), "w"), ensure_ascii=False, indent=1)
+    print(f"ok → {a.out}/stats.json ({len(rows)} conversas, {len(days)} dias)", file=sys.stderr)
+
+WEB_CARDS = ["intro", "chats", "days", "clock", "topics", "ideas", "topidea", "ghost", "relationship", "codeage",
+             "quote", "roast", "persona", "summary"]
+
+def web_cards(st):
+    # mirror of the `skip` rules in viewer-web.html, so PNG numbering matches the viewer
+    v = st.get("vibes", {}); ideas = (v.get("ideas") or {}).get("list")
+    skip = {"topics": not st.get("topics"), "ideas": not ideas, "topidea": not ideas, "ghost": st.get("gap_days", 0) < 21,
+            "codeage": (v.get("code_age") or {}).get("age") is None, "quote": not v.get("quote_of_year"), "roast": not v.get("roasts")}
+    return [c for c in WEB_CARDS if not skip.get(c)]
+
 # ---------- render ----------
 def chrome():
     for c in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
@@ -445,7 +507,8 @@ def render(a):
     st["vibes"] = json.load(open(vp)) if os.path.exists(vp) else {}
     with open(os.path.join(a.out, "data.js"), "w") as f:
         f.write("window.WRAPPED=" + json.dumps(st, ensure_ascii=False, default=str) + ";")
-    shutil.copy(os.path.join(HERE, "viewer.html"), os.path.join(a.out, "index.html"))
+    web = st.get("mode") == "web"
+    shutil.copy(os.path.join(HERE, "viewer-web.html" if web else "viewer.html"), os.path.join(a.out, "index.html"))
     shutil.copytree(os.path.join(HERE, "stickers"), os.path.join(a.out, "stickers"), dirs_exist_ok=True)
     print(f"viewer → {os.path.abspath(a.out)}/index.html", file=sys.stderr)
     if a.no_png:
@@ -456,20 +519,25 @@ def render(a):
         return
     os.makedirs(os.path.join(a.out, "cards"), exist_ok=True)
     url = "file://" + os.path.abspath(os.path.join(a.out, "index.html"))
-    for i, cid in enumerate(CARDS, 1):
+    for i, cid in enumerate(web_cards(st) if web else CARDS, 1):
         png = os.path.abspath(os.path.join(a.out, "cards", f"{i:02d}-{cid}.png"))
-        subprocess.run([exe, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1",
+        sandbox = ["--no-sandbox"] if hasattr(os, "geteuid") and os.geteuid() == 0 else []  # root in cloud containers
+        subprocess.run([exe, *sandbox, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1",
                         "--window-size=1080,1920", "--virtual-time-budget=6000", f"--screenshot={png}",
                         f"{url}?card={cid}&static=1"], capture_output=True)
         print(("  ✓ " if os.path.exists(png) else "  ✗ ") + os.path.basename(png), file=sys.stderr)
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["collect", "render"])
+    ap.add_argument("cmd", choices=["collect", "collect-web", "render"])
     ap.add_argument("--year", type=int, default=dt.date.today().year)
     ap.add_argument("--out", default="wrapped-out")
     ap.add_argument("--claude-ai", help="claude.ai export: .zip, conversations.json, or a folder with the export zips")
     ap.add_argument("--hide-projects", action="store_true", help="replace project/repo names with letters")
     ap.add_argument("--no-png", action="store_true")
+    ap.add_argument("--chats", help="collect-web: JSONL with one claude.ai conversation per line")
+    ap.add_argument("--tz", help="collect-web: IANA time zone for hours/days (default: this machine's)")
     a = ap.parse_args()
-    collect(a) if a.cmd == "collect" else render(a)
+    if a.cmd == "collect-web" and not a.chats:
+        ap.error("collect-web needs --chats")
+    {"collect": collect, "collect-web": collect_web, "render": render}[a.cmd](a)
